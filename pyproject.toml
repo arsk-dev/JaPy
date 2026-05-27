@@ -20,8 +20,8 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "absl-py>=2.3.0",
-    "pre-commit>=4.2.0",
+    "absl-py>=2.4.0",
+    "pre-commit>=4.6.0",
 ]
 
 [project.urls]
@@ -41,5 +41,18 @@ packages = ["japy"]
 
 [dependency-groups]
 dev = [
-    "pre-commit>=4.2.0",
+    "pre-commit>=4.6.0",
+    "ruff>=0.4.0",
+    "virtualenv>=20.36.1",
 ]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+ignore = []
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

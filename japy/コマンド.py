@@ -52,7 +52,7 @@ def main(argv):
         sys.exit(1)
 
     try:
-        with open(input_path, "r", encoding="utf-8") as f:
+        with open(input_path, encoding="utf-8") as f:
             japy_code = f.read()
         logging.debug("%sから%d文字を読み込みました", FLAGS.input, len(japy_code))
     except Exception as e:

@@ -317,9 +317,9 @@ def transpile_japy(source_code: str, strict: bool = False) -> str:
         source_code: The JaPy source code to translate
         strict: If True, use tokenizer for more precise translation
 
-    This function replaces JaPy keywords, function names, numbers, and symbols with their
-    Python equivalents. In strict mode, it uses tokenizer to prevent mis-replacement
-    in strings and comments.
+    This function replaces JaPy keywords, function names, numbers, and symbols
+    with their Python equivalents. In strict mode, it uses tokenizer to prevent
+    mis-replacement in strings and comments.
     """
     if strict:
         return transpile_japy_strict(source_code)
@@ -365,16 +365,15 @@ def transpile_japy_strict(source_code: str) -> str:
     """
     import io
     import tokenize
-    from typing import List
 
-    def tokenize_code(code: str) -> List[tokenize.TokenInfo]:
+    def tokenize_code(code: str) -> list[tokenize.TokenInfo]:
         try:
             tokens = list(tokenize.tokenize(io.BytesIO(code.encode("utf-8")).readline))
             return tokens
         except tokenize.TokenError:
             return []
 
-    def detokenize(tokens: List[tokenize.TokenInfo]) -> str:
+    def detokenize(tokens: list[tokenize.TokenInfo]) -> str:
         result = []
         for token in tokens:
             if token.type == tokenize.ENCODING:
