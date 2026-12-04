@@ -2,7 +2,7 @@
 
 [![VS Code Marketplace](https://img.shields.io/badge/VS%20Code-Marketplace-blue?logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=Zhe.japy-language-support)
 
-[JaPy](https://github.com/satoi8080/JaPy)用VS Code拡張機能 - 日本語キーワードを使用するPython方言（`.japy`ファイル対応）
+[JaPy](https://github.com/arsk-dev/JaPy)用VS Code拡張機能 - 日本語キーワードを使用するPython方言（`.japy`ファイル対応）
 
 ## 機能
 

@@ -25,9 +25,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/satoi8080/JaPy"
-Repository = "https://github.com/satoi8080/JaPy"
-Issues = "https://github.com/satoi8080/JaPy/issues"
+Homepage = "https://github.com/arsk-dev/JaPy"
+Repository = "https://github.com/arsk-dev/JaPy"
+Issues = "https://github.com/arsk-dev/JaPy/issues"
 
 [project.scripts]
 japy = "japy.コマンド:cli_main"
