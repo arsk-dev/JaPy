@@ -247,3 +247,7 @@ cython_debug/
 # VS Code Extension
 vscode-extension/node_modules/
 *.vsix
+
+# Local AI assistant files
+.claude/settings.local.json
+.junie/

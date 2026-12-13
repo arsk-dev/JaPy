@@ -38,6 +38,12 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["japy"]
 
+# Ship only what the package needs: by default hatch takes every file that
+# .gitignore does not exclude, which pulled local tool files (.claude/, .junie/)
+# and the VS Code extension sources into the sdist.
+[tool.hatch.build.targets.sdist]
+only-include = ["japy", "README.md", "LICENSE", "pyproject.toml"]
+
 [dependency-groups]
 dev = [
     "pre-commit>=4.6.0",
