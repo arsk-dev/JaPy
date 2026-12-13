@@ -6,17 +6,20 @@
 # patch: パッチバージョンアップ (0.1.1 → 0.1.2)
 # minor: マイナーバージョンアップ (0.1.1 → 0.2.0)
 # major: メジャーバージョンアップ (0.1.1 → 1.0.0)
-# tag:   現在のバージョンにタグのみ追加
+# tag:   現在のバージョンにタグのみ追加（既存のタグは作り直しません）
 #
 # このスクリプトは以下の処理を順番に実行します:
-#   1. pyproject.toml のバージョン番号を更新
-#   2. uv sync で uv.lock を更新
-#   3. パッケージをビルド (uv build)
-#   4. 変更をコミットして Git タグを作成
-#   5. リモートにプッシュ
-#   6. TestPyPI または PyPI に公開（選択式）
+#   1. 作業ディレクトリがクリーンか確認し（未追跡ファイルも含む）、最新のコードを取得
+#   2. リリース前チェック（ruff、マッピング検証、サンプルの実行）
+#   3. pyproject.toml のバージョン番号と uv.lock を更新
+#   4. パッケージをビルドして twine check
+#   5. TestPyPI または PyPI に公開（選択式）
+#   6. バージョン変更をコミットして Git タグを作成
+#   7. 正式PyPIに公開できた場合のみ、ブランチとタグをリモートにプッシュ
 #
-# 前提条件: uv, twine がインストール済みであること
+# 公開前に失敗・中断した場合は pyproject.toml と uv.lock を元に戻します。
+#
+# 前提条件: uv, pyproject-build (pip install build), twine がインストール済みであること
 # 注意: main/master ブランチ以外から実行する場合は確認プロンプトが表示されます
 
 set -e  # エラーが発生したら即座に終了
@@ -82,19 +85,12 @@ CURRENT_VERSION=$(grep -E '^version = ' pyproject.toml | sed 's/version = "\(.*\
 if [ "$VERSION_TYPE" = "tag" ]; then
     print_info "現在のバージョン $CURRENT_VERSION にタグを追加します..."
 
-    # 既存のタグをチェック（重複回避）
-    if git tag -l "v$CURRENT_VERSION" | grep -q "v$CURRENT_VERSION"; then
-        print_warning "タグ v$CURRENT_VERSION は既に存在します"
-        read -p "既存のタグを削除して再作成しますか? (y/N): " -n 1 -r
-        echo
-        if [[ $REPLY =~ ^[Yy]$ ]]; then
-            print_info "既存のタグを削除中..."
-            git tag -d "v$CURRENT_VERSION" 2>/dev/null || true
-            git push origin --delete "v$CURRENT_VERSION" 2>/dev/null || true
-        else
-            print_info "タグ作成をキャンセルしました"
-            exit 0
-        fi
+    # 既存のタグは作り直さない（公開済みのパッケージとタグの中身がずれるため）
+    if git rev-parse -q --verify "refs/tags/v$CURRENT_VERSION" > /dev/null \
+        || git ls-remote --exit-code --tags origin "refs/tags/v$CURRENT_VERSION" > /dev/null 2>&1; then
+        print_error "タグ v$CURRENT_VERSION は既に存在します"
+        echo "公開済みのバージョンのタグは作り直せません。修正は新しいバージョンとしてリリースしてください"
+        exit 1
     fi
 
     # 新しいタグを作成
@@ -109,11 +105,20 @@ if [ "$VERSION_TYPE" = "tag" ]; then
     exit 0
 fi
 
+# ビルドと公開に使うコマンドが利用可能かチェック
+for cmd in pyproject-build twine; do
+    if ! command -v "$cmd" > /dev/null 2>&1; then
+        print_error "$cmd コマンドが見つかりません（pyproject-build は build パッケージに含まれます）"
+        exit 1
+    fi
+done
+
 print_info "$VERSION_TYPE バージョンリリースフローを開始します..."
 
-# 作業ディレクトリがクリーンかどうかをチェック
-if ! git diff-index --quiet HEAD --; then
-    print_error "作業ディレクトリにコミットされていない変更があります。先にコミットまたはステージしてください"
+# 作業ディレクトリがクリーンかどうかをチェック（未追跡ファイルも含む）
+if [ -n "$(git status --porcelain)" ]; then
+    print_error "作業ディレクトリにコミットされていない変更または未追跡のファイルがあります"
+    echo "コミット・削除するか、.gitignore に追加してから再実行してください"
     git status --short
     exit 1
 fi
@@ -130,9 +135,19 @@ if [[ "$CURRENT_BRANCH" != "main" && "$CURRENT_BRANCH" != "master" ]]; then
     fi
 fi
 
-# 最新のコードを取得
+# 最新のコードを取得（ローカルとリモートが分岐している場合は中断）
 print_info "最新のコードを取得中..."
-git pull origin "$CURRENT_BRANCH"
+git pull --ff-only origin "$CURRENT_BRANCH"
+
+# リリース前チェック（何も変更する前に実行）
+print_info "リリース前チェックを実行中..."
+uv run ruff check .
+uv run ruff format --check .
+uv run japy --validate
+for mode in --nostrict --strict; do
+    uv run japy --input=japy/サンプル/ジャパイ.japy --execute --noshow "$mode" > /dev/null
+done
+print_success "リリース前チェックに成功しました"
 
 print_info "現在のバージョン: $CURRENT_VERSION"
 
@@ -161,6 +176,12 @@ esac
 NEW_VERSION="$MAJOR.$MINOR.$PATCH"
 print_info "新しいバージョン: $NEW_VERSION"
 
+# 同じバージョンのタグが既にあれば中断
+if git rev-parse -q --verify "refs/tags/v$NEW_VERSION" > /dev/null; then
+    print_error "タグ v$NEW_VERSION は既に存在します"
+    exit 1
+fi
+
 # リリースを確認
 print_warning "バージョン $CURRENT_VERSION → $NEW_VERSION をリリースします"
 read -p "続行を確認しますか? (y/N): " -n 1 -r
@@ -170,16 +191,47 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     exit 0
 fi
 
+# ここから先で失敗・中断したときの後始末
+#   bumped:    バージョンを書き換えただけ → pyproject.toml と uv.lock を元に戻す
+#   published: 正式PyPIに公開済み → 戻せないので、残りの手順を表示する
+#   committed: コミットとタグまで作成済み → プッシュの手順を表示する
+STAGE=""
+on_exit() {
+    local status=$?
+    [ $status -eq 0 ] && return
+    case $STAGE in
+        bumped)
+            print_warning "公開前に中断したため、pyproject.toml と uv.lock を元に戻します"
+            git checkout -- pyproject.toml uv.lock
+            ;;
+        published)
+            print_error "PyPI には $NEW_VERSION を公開済みですが、コミットとタグの作成が完了していません"
+            echo "  git add pyproject.toml uv.lock"
+            echo "  git commit -m \"Bump version: $CURRENT_VERSION → $NEW_VERSION\""
+            echo "  git tag -a v$NEW_VERSION -m \"Release version $NEW_VERSION\""
+            echo "  git push --atomic origin $CURRENT_BRANCH v$NEW_VERSION"
+            ;;
+        committed)
+            print_error "コミットとタグは作成済みですが、プッシュが完了していません"
+            echo "  git push --atomic origin $CURRENT_BRANCH v$NEW_VERSION"
+            ;;
+    esac
+}
+trap on_exit EXIT
+
 # バージョン番号を更新
 print_info "バージョン番号を更新中..."
-sed -i.bak "s/version = \"$CURRENT_VERSION\"/version = \"$NEW_VERSION\"/" pyproject.toml
-
-# バックアップファイルを削除
+STAGE=bumped
+sed -i.bak "s/^version = \"$CURRENT_VERSION\"/version = \"$NEW_VERSION\"/" pyproject.toml
 rm -f pyproject.toml.bak
+if ! grep -q "^version = \"$NEW_VERSION\"" pyproject.toml; then
+    print_error "pyproject.toml のバージョン番号を更新できませんでした"
+    exit 1
+fi
 
 # uv.lockファイルを更新（pyproject.tomlの変更を反映）
 print_info "uv.lockファイルを更新中..."
-uv sync
+uv lock
 
 # ビルドファイルを削除
 print_info "ビルドファイルを削除中..."
@@ -193,27 +245,12 @@ pyproject-build
 print_info "パッケージ品質をチェック中..."
 twine check dist/*
 
-# 変更をコミット
-print_info "バージョン変更をコミット中..."
-git add pyproject.toml uv.lock
-git commit -m "Bump version: $CURRENT_VERSION → $NEW_VERSION"
-
-# Gitタグを作成
-print_info "Gitタグを作成中..."
-git tag -a "v$NEW_VERSION" -m "Release version $NEW_VERSION"
-
-# リモートにプッシュ
-print_info "リモートリポジトリにプッシュ中..."
-git push origin "$CURRENT_BRANCH"
-git push origin "v$NEW_VERSION"
-
-print_success "バージョン $NEW_VERSION の準備が完了しました！"
-
-# PyPIへの公開オプションを提供
+# 公開先を選択（プッシュは正式PyPIに公開できた場合のみ）
 print_warning "PyPIに公開しますか？"
-echo "1) TestPyPIに公開 (テスト環境での検証用)"
-echo "2) 正式PyPIに公開 (本番環境、全世界に公開)"
-echo "3) 公開をスキップ (後で手動実行)"
+echo "1) TestPyPIに公開 (テスト環境での検証用。コミットとタグはローカルにのみ作成)"
+echo "2) 正式PyPIに公開 (本番環境、全世界に公開。成功したらリモートにプッシュ)"
+echo "3) 公開をスキップ (コミットとタグはローカルにのみ作成)"
+echo "それ以外のキー: キャンセル (変更を元に戻す)"
 read -p "選択してください (1/2/3): " -n 1 -r
 echo
 
@@ -222,23 +259,48 @@ case $REPLY in
         print_info "TestPyPIに公開中..."
         twine upload --repository testpypi dist/*
         print_success "TestPyPIに公開されました: https://test.pypi.org/project/japy-lang/$NEW_VERSION/"
+        PUSH=false
         ;;
     2)
         print_info "正式PyPIに公開中..."
         twine upload dist/*
+        STAGE=published
         print_success "PyPIに公開されました: https://pypi.org/project/japy-lang/$NEW_VERSION/"
+        PUSH=true
         ;;
     3)
-        print_info "公開をスキップしました。後で手動で公開できます:"
-        echo "  twine upload --repository testpypi dist/*  # TestPyPI用"
-        echo "  twine upload dist/*                        # 正式PyPI用"
+        print_info "公開をスキップしました"
+        PUSH=false
         ;;
     *)
-        print_warning "無効な選択です。公開をスキップします"
+        print_info "リリースがキャンセルされました"
+        exit 1
         ;;
 esac
 
-print_success "🎉 リリースフローが完了しました！"
+# 変更をコミットしてタグを作成
+print_info "バージョン変更をコミット中..."
+git add pyproject.toml uv.lock
+git commit -m "Bump version: $CURRENT_VERSION → $NEW_VERSION"
+
+print_info "Gitタグを作成中..."
+git tag -a "v$NEW_VERSION" -m "Release version $NEW_VERSION"
+STAGE=committed
+
+if [ "$PUSH" = true ]; then
+    # ブランチとタグを一度にプッシュ（片方だけ反映されることを防ぐ）
+    print_info "リモートリポジトリにプッシュ中..."
+    git push --atomic origin "$CURRENT_BRANCH" "v$NEW_VERSION"
+    STAGE=""
+    print_success "🎉 リリースフローが完了しました！"
+else
+    STAGE=""
+    print_warning "コミットとタグはローカルにのみ作成しました（まだプッシュしていません）"
+    echo "正式PyPIに公開したら、次のコマンドで仕上げてください:"
+    echo "  twine upload dist/*"
+    echo "  git push --atomic origin $CURRENT_BRANCH v$NEW_VERSION"
+fi
+
 print_info "新しいバージョン: $NEW_VERSION"
 print_info "Gitタグ: v$NEW_VERSION"
 
