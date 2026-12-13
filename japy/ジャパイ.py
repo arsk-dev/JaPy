@@ -374,12 +374,12 @@ def transpile_japy_strict(source_code: str) -> str:
             return []
 
     def detokenize(tokens: list[tokenize.TokenInfo]) -> str:
-        result = []
-        for token in tokens:
-            if token.type == tokenize.ENCODING:
-                continue
-            result.append(token.string)
-        return "".join(result)
+        # untokenize restores the whitespace between tokens from their original
+        # positions, so `デフ 挨拶` becomes `def 挨拶` rather than `def挨拶`.
+        # Dropping the ENCODING token makes it return str instead of bytes.
+        return tokenize.untokenize(
+            token for token in tokens if token.type != tokenize.ENCODING
+        )
 
     # Handle number and symbol replacements first (safe to do before tokenization)
     for japy_number, python_number in JAPY_NUMBER_MAP.items():
