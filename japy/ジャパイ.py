@@ -1,6 +1,9 @@
 import builtins
+import io
 import keyword
-from typing import cast
+import re
+import tokenize
+from collections.abc import Callable
 
 KEYWORDS = keyword.kwlist
 
@@ -309,6 +312,171 @@ def check_builtins():
 JAPY_TRANSLATION_MAP = {**JAPY_KEYWORD_MAP, **JAPY_BUILTINS_MAP}
 
 
+# JaPy string delimiters: opening bracket -> (closing bracket, Python quote)
+JAPY_QUOTES = {"「": ("」", '"'), "『": ("』", "'")}
+
+# A string prefix (f, r, b, rb, ...) directly before a quote, not part of a name
+_STRING_PREFIX = re.compile(r"(?<!\w)[rRbBfFuU]{1,2}$")
+
+# Longest words first, so that e.g. イズインスタンス wins over イズ
+_WORD_PATTERNS = [
+    (re.compile(r"\b" + re.escape(japy_word) + r"\b"), JAPY_TRANSLATION_MAP[japy_word])
+    for japy_word in sorted(JAPY_TRANSLATION_MAP, key=len, reverse=True)
+]
+
+
+def _replace_symbols(code: str) -> str:
+    """Replace full-width numbers and symbols in a piece of code."""
+    for japy_number, python_number in JAPY_NUMBER_MAP.items():
+        code = code.replace(japy_number, python_number)
+    # Sort by length descending to avoid partial replacement issues
+    for japy_symbol in sorted(JAPY_SYMBOL_MAP, key=len, reverse=True):
+        code = code.replace(japy_symbol, JAPY_SYMBOL_MAP[japy_symbol])
+    return code
+
+
+def _replace_words(code: str) -> str:
+    """Replace keywords and builtins in a piece of code, by whole word."""
+    for pattern, python_word in _WORD_PATTERNS:
+        code = pattern.sub(python_word, code)
+    return code
+
+
+def _find_japy_string_end(source: str, start: int) -> int | None:
+    """End index of the 「…」/『…』 string opening at start; nested pairs are text."""
+    opening = source[start]
+    closing = JAPY_QUOTES[opening][0]
+    depth = 0
+    for index in range(start, len(source)):
+        if source[index] == opening:
+            depth += 1
+        elif source[index] == closing:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def _find_python_string_end(source: str, start: int) -> int | None:
+    """End index of the '…' / "…" / triple-quoted string opening at start."""
+    quote = source[start]
+    delimiter = quote * 3 if source.startswith(quote * 3, start) else quote
+    index = start + len(delimiter)
+    while index < len(source):
+        if source[index] == "\\":
+            index += 2
+            continue
+        if len(delimiter) == 1 and source[index] == "\n":
+            return None
+        if source.startswith(delimiter, index):
+            return index + len(delimiter)
+        index += 1
+    return None
+
+
+def _translate_fstring_body(
+    body: str, translate: Callable[[str], str], escape: Callable[[str], str]
+) -> str:
+    """Translate the {expressions} of an f-string body; escape the text between."""
+    result: list[str] = []
+    text: list[str] = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char in "{}" and body.startswith(char * 2, index):
+            text.append(char * 2)
+            index += 2
+            continue
+        if char == "{":
+            depth, end = 1, index + 1
+            while end < len(body) and depth:
+                if body[end] == "{":
+                    depth += 1
+                elif body[end] == "}":
+                    depth -= 1
+                end += 1
+            if depth == 0:
+                result.append(escape("".join(text)))
+                text = []
+                expression = body[index + 1 : end - 1]
+                result.append(
+                    "{" + _translate_code_segments(expression, translate) + "}"
+                )
+                index = end
+                continue
+        text.append(char)
+        index += 1
+    result.append(escape("".join(text)))
+    return "".join(result)
+
+
+def _convert_string(prefix: str, literal: str, translate: Callable[[str], str]) -> str:
+    """Turn one string literal into Python, keeping its text as written."""
+    if literal[0] in JAPY_QUOTES:
+        quote = JAPY_QUOTES[literal[0]][1]
+        body = literal[1:-1]
+        delimiter = quote * 3 if "\n" in body else quote
+
+        def escape(text: str) -> str:
+            # The text may hold the quote we now delimit with: escape it
+            return re.sub(r"(?<!\\)" + quote, "\\" + quote, text)
+
+    else:
+        delimiter = literal[:3] if literal.startswith(literal[0] * 3) else literal[0]
+        body = literal[len(delimiter) : -len(delimiter)]
+
+        def escape(text: str) -> str:
+            return text
+
+    if "f" in prefix.lower():
+        body = _translate_fstring_body(body, translate, escape)
+    else:
+        body = escape(body)
+    return prefix + delimiter + body + delimiter
+
+
+def _translate_code_segments(source: str, translate: Callable[[str], str]) -> str:
+    """
+    Apply translate() to the code in source, but not to the text of strings or
+    comments: 「…」 and 『…』 become Python string literals with their contents
+    unchanged, and only the {expressions} of f-strings are translated.
+    """
+    result: list[str] = []
+    code_start = 0
+    index = 0
+    while index < len(source):
+        char = source[index]
+        if char in "#＃":
+            end = source.find("\n", index)
+            end = len(source) if end == -1 else end
+            result.append(translate(source[code_start:index]))
+            result.append("#" + source[index + 1 : end])
+            index = code_start = end
+            continue
+        if char in JAPY_QUOTES or char in "\"'":
+            if char in JAPY_QUOTES:
+                end = _find_japy_string_end(source, index)
+            else:
+                end = _find_python_string_end(source, index)
+            if end is None:
+                # Unterminated: leave it to translate() like any other code
+                index += 1
+                continue
+            prefix = _STRING_PREFIX.search(source[code_start:index])
+            prefix_start = index - len(prefix.group()) if prefix else index
+            result.append(translate(source[code_start:prefix_start]))
+            result.append(
+                _convert_string(
+                    source[prefix_start:index], source[index:end], translate
+                )
+            )
+            index = code_start = end
+            continue
+        index += 1
+    result.append(translate(source[code_start:]))
+    return "".join(result)
+
+
 def transpile_japy(source_code: str, strict: bool = False) -> str:
     """
     Translates a JaPy source code string into an equivalent Python source string.
@@ -318,8 +486,8 @@ def transpile_japy(source_code: str, strict: bool = False) -> str:
         strict: If True, use tokenizer for more precise translation
 
     This function replaces JaPy keywords, function names, numbers, and symbols
-    with their Python equivalents. In strict mode, it uses tokenizer to prevent
-    mis-replacement in strings and comments.
+    with their Python equivalents. The text of strings and comments is left as
+    written in both modes; only their delimiters (「」『』＃) are converted.
     """
     if strict:
         return transpile_japy_strict(source_code)
@@ -329,42 +497,22 @@ def transpile_japy(source_code: str, strict: bool = False) -> str:
 
 def transpile_japy_simple(source_code: str) -> str:
     """
-    Simple mode: Uses string replacement and regex for translation.
-    This is the original implementation using regex pattern matching.
+    Simple mode: replaces symbols and whole words with regular expressions,
+    in the code between strings and comments.
     """
-    import re
-
-    # 1. Replace full-width numbers with ASCII numbers
-    for japy_number, python_number in JAPY_NUMBER_MAP.items():
-        source_code = source_code.replace(japy_number, python_number)
-
-    # 2. Replace symbols (punctuation, brackets, operators, etc.)
-    # Sort by length descending to avoid partial replacement issues
-    for japy_symbol in sorted(JAPY_SYMBOL_MAP.keys(), key=len, reverse=True):
-        python_symbol = JAPY_SYMBOL_MAP[japy_symbol]
-        source_code = source_code.replace(japy_symbol, python_symbol)
-
-    # 3. Replace keywords and builtins using regex with word boundaries
-    all_japy_words = JAPY_TRANSLATION_MAP.keys()
-    sorted_japy_words = sorted(all_japy_words, key=len, reverse=True)
-    for word_from_list in sorted_japy_words:
-        japy_word = cast(str, word_from_list)
-        python_word = JAPY_TRANSLATION_MAP[japy_word]
-        # Use word boundary for safe replacement
-        pattern = re.compile(r"\b" + re.escape(japy_word) + r"\b")
-        source_code = pattern.sub(python_word, source_code)
-
-    return source_code
+    return _translate_code_segments(
+        source_code, lambda code: _replace_words(_replace_symbols(code))
+    )
 
 
 def transpile_japy_strict(source_code: str) -> str:
     """
     Strict mode: Uses Python's tokenizer for more accurate code transformation.
-    Unlike the regex-based simple mode, this approach tokenizes the code first,
-    then replaces only identifiers to prevent mis-replacement in strings and comments.
+    After the symbols are converted, the code is tokenized and only NAME tokens
+    are replaced, so keywords are matched exactly as Python sees them.
     """
-    import io
-    import tokenize
+    original_source = source_code
+    source_code = _translate_code_segments(source_code, _replace_symbols)
 
     def tokenize_code(code: str) -> list[tokenize.TokenInfo]:
         try:
@@ -381,16 +529,9 @@ def transpile_japy_strict(source_code: str) -> str:
             token for token in tokens if token.type != tokenize.ENCODING
         )
 
-    # Handle number and symbol replacements first (safe to do before tokenization)
-    for japy_number, python_number in JAPY_NUMBER_MAP.items():
-        source_code = source_code.replace(japy_number, python_number)
-    for japy_symbol in sorted(JAPY_SYMBOL_MAP.keys(), key=len, reverse=True):
-        python_symbol = JAPY_SYMBOL_MAP[japy_symbol]
-        source_code = source_code.replace(japy_symbol, python_symbol)
-
     tokens = tokenize_code(source_code)
     if not tokens:
-        return transpile_japy_simple(source_code)
+        return transpile_japy_simple(original_source)
 
     processed_tokens = []
     for token in tokens:
