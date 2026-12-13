@@ -84,8 +84,15 @@ def main(argv):
 
     if FLAGS.execute:
         logging.info("トランスパイルされたコードを実行中...")
+        # スクリプトとして直接実行した場合と同じく __name__ を "__main__" にし、
+        # CLI 自身のグローバル変数とは切り離した名前空間で実行する
+        script_globals = {
+            "__name__": "__main__",
+            "__file__": str(input_path),
+            "__builtins__": __builtins__,
+        }
         try:
-            exec(python_code)
+            exec(compile(python_code, str(input_path), "exec"), script_globals)
         except Exception as e:
             logging.error("実行に失敗しました: %s", e)
             sys.exit(1)

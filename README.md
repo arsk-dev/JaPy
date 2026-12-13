@@ -199,13 +199,10 @@ japy --input=test.japy --show --strict
 uv run japy --input=japy/サンプル/ジャパイ.japy --execute
 
 # ストリクトモードでテスト
-uv run japy --input=test_strict_mode.japy --show --strict
+uv run japy --input=japy/サンプル/ジャパイ.japy --show --strict
 
 # キーワードマッピングをバリデート
 uv run japy --validate
-
-# VS Code拡張機能のテストサンプルを実行
-uv run japy --input=vscode-extension/test-example.japy --execute
 
 # デバッグモードでテスト
 uv run japy --input=japy/サンプル/ジャパイ.japy --execute --debug
