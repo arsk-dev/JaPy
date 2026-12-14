@@ -1,0 +1,20 @@
+# Keep the .vsix to what the extension needs at runtime:
+# package.json, README.md, LICENSE, icon.png, language-configuration.json,
+# syntaxes/, themes/ and the compiled out/*.js
+
+# TypeScript sources and build setup
+src/**
+tsconfig.json
+out/**/*.map
+
+# Development scripts and docs
+build.sh
+INSTALL.md
+
+# Previously built packages
+*.vsix
+
+# Dependencies (the extension has no runtime dependencies)
+node_modules/**
+
+.gitignore

@@ -5,18 +5,14 @@
 1. **Node.js** (v22以上)
 2. **npm** (Node.jsに含まれています)
 3. **Visual Studio Code**
-4. **vsce** (Visual Studio Code Extension Manager)
-5. **TypeScript** (開発時のみ必要)
+vsce（`@vscode/vsce`）と TypeScript は devDependencies に含まれているため、`npm install` で一緒にインストールされます。
 
 ## インストール手順
 
 ### 1. 依存関係のインストール
 
 ```bash
-# vsce をグローバルにインストール
-npm install -g vsce
-
-# プロジェクトの依存関係をインストール（package.jsonがある場合）
+# プロジェクトの依存関係をインストール（vsce と TypeScript を含む）
 npm install
 ```
 
@@ -34,10 +30,10 @@ chmod +x build.sh
 #### 手動ビルド
 ```bash
 # 拡張機能の検証
-vsce ls
+npx vsce ls
 
 # パッケージ作成
-vsce package
+npx vsce package
 ```
 
 ### 3. VS Codeへのインストール
@@ -63,18 +59,11 @@ code --install-extension japy-language-support-*.vsix
 
 ### 問題: vsce が見つからない
 ```bash
-npm install -g vsce
+# プロジェクトの依存関係を入れ直す
+npm install
 ```
 
-### 問題: 権限エラー
-```bash
-# macOS/Linux
-sudo npm install -g vsce
-
-# または npm の設定を変更
-npm config set prefix ~/.npm-global
-export PATH=~/.npm-global/bin:$PATH
-```
+古い `vsce` パッケージ（`npm install -g vsce`）は非推奨です。グローバルに入っている場合は `npm uninstall -g vsce` で削除してください。
 
 ### 問題: 構文ハイライトが動作しない
 1. VS Codeを再起動
@@ -97,12 +86,12 @@ export PATH=~/.npm-global/bin:$PATH
 ### マーケットプレイスへの公開
 ```bash
 # 初回公開
-vsce publish
+npx vsce publish
 
 # バージョンアップ公開
-vsce publish patch  # 0.0.1 -> 0.0.2
-vsce publish minor  # 0.1.0 -> 0.2.0
-vsce publish major  # 1.0.0 -> 2.0.0
+npx vsce publish patch  # 0.0.1 -> 0.0.2
+npx vsce publish minor  # 0.1.0 -> 0.2.0
+npx vsce publish major  # 1.0.0 -> 2.0.0
 ```
 
 ### デバッグ

@@ -152,25 +152,19 @@ else
     print_success "バージョン $NEW_VERSION の準備が完了しました！"
 fi
 
-# Check if vsce is installed
-if ! command -v vsce &> /dev/null; then
-    print_info "📦 Installing vsce..."
-    npm install -g vsce
-fi
-
-# Install dependencies if package.json exists and node_modules doesn't
-if [ -f "package.json" ] && [ ! -d "node_modules" ]; then
+# Install dependencies (vsce comes from devDependencies as @vscode/vsce)
+if [ -f "package.json" ] && [ ! -x "node_modules/.bin/vsce" ]; then
     print_info "📦 Installing dependencies..."
     npm install
 fi
 
 # Validate the extension
 print_info "🔍 Validating extension..."
-vsce ls
+npx vsce ls
 
 # Package the extension
 print_info "📦 Packaging extension..."
-vsce package
+npx vsce package
 
 # Check if packaging was successful
 if [ $? -eq 0 ]; then
@@ -183,7 +177,7 @@ if [ $? -eq 0 ]; then
     echo ""
     print_info "🎉 Next steps:"
     echo "1. Install the extension: code --install-extension japy-language-support-*.vsix"
-    echo "2. Or publish to marketplace: vsce publish"
+    echo "2. Or publish to marketplace: npx vsce publish"
     echo "3. Create a .japy file to test syntax highlighting"
 
     if [ "$VERSION_TYPE" != "build" ]; then
